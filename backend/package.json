@@ -1,0 +1,25 @@
+{
+    "name": "techlog_v2",
+    "version": "2.0.0",
+    "description": "Techlog v2 — backend refatorado sobre schema db_techlog",
+    "main": "server.js",
+    "scripts": {
+        "start": "node server.js",
+        "dev": "nodemon server.js",
+        "create-admin": "node scripts/create-admin.js"
+    },
+    "license": "MIT",
+    "dependencies": {
+        "bcryptjs": "^2.4.3",
+        "cors": "^2.8.5",
+        "dotenv": "^16.6.1",
+        "express": "^4.21.2",
+        "jsonwebtoken": "^9.0.2",
+        "node-cron": "^3.0.3",
+        "oracledb": "^6.10.0",
+        "pg": "^8.16.3"
+    },
+    "devDependencies": {
+        "nodemon": "^3.0.1"
+    }
+}

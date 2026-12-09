@@ -1,0 +1,27 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+    html {
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+    }
+    body {
+        @apply bg-bg text-ink font-sans;
+    }
+    /* Foco visível em qualquer coisa focável — acessibilidade sem estardalhaço */
+    *:focus-visible {
+        @apply outline-2 outline-offset-2 outline-primary-500 rounded;
+    }
+}
+
+@layer utilities {
+    /* Esconde barra de scroll mas mantém funcionalidade */
+    .scrollbar-none {
+        scrollbar-width: none;
+    }
+    .scrollbar-none::-webkit-scrollbar {
+        display: none;
+    }
+}
