@@ -131,6 +131,125 @@ const ReportModel = {
         summary.net_diff = summary.total_diff_positive + summary.total_diff_negative;
 
         return { rows, summary };
+    },
+
+    /**
+     * Export SB7 — gera linhas prontas pra importação na tabela SB7 do Protheus
+     * a partir das conferências APLICADAS de uma filial.
+     *
+     * Regras de preenchimento (confirmadas com o usuário):
+     *   B7_FILIAL   ← branch.protheus_code
+     *   B7_COD      ← tdb_inventory_conference.product
+     *   B7_LOCAL    ← db_sb1.local_padrao (B1_LOCPAD)
+     *   B7_TIPO     ← db_sb1.tipo         (B1_TIPO)
+     *   B7_DOC      ← "INV" + DDMM da data de aplicação (ex: INV0912)
+     *   B7_QUANT    ← final_quantity (na UM real do produto)
+     *   B7_QTSEGUM  ← final_quantity convertido pra TN quando a UM é TN ou KG;
+     *                  outras UMs ficam vazias (não dá pra converter PC/FL/M2 em peso)
+     *   B7_DATA     ← applied_at formatado AAAAMMDD
+     *   B7_DTVALID  ← db_sb8.b8_dtvalid (quando existe) no formato AAAAMMDD
+     *   B7_LOTECTL  ← batch
+     *   B7_LOCALIZ  = "A01"    (constante)
+     *   B7_CONTAGE  = "1"      (constante)
+     *   B7_NUMDOC   = "INVENT" (constante)
+     *
+     * Só pega aplicadas (applied_at IS NOT NULL) e com final_quantity > 0
+     * (exclui "lote confirmado como EXCLUÍDO" na conferência).
+     */
+    async sb7Export({ branchId }) {
+        if (!branchId) throw new Error('branchId é obrigatório pro export SB7.');
+
+        const { rows } = await db.query(
+            `SELECT b.protheus_code              AS b7_filial,
+                    c.product                    AS b7_cod,
+                    sb1.local_padrao             AS b7_local,
+                    sb1.tipo                     AS b7_tipo,
+                    c.final_quantity             AS quantidade,
+                    sb1.un_produto               AS unidade,
+                    c.applied_at                 AS applied_at,
+                    c.batch                      AS b7_lotectl,
+                    sb8.b8_dtvalid               AS dtvalid
+               FROM tdb_inventory_conference c
+               JOIN db_street s ON s.id = c.street_id
+               JOIN db_branch b ON b.id = s.branch_id
+          LEFT JOIN db_sb1 sb1 ON sb1.cod_produto = c.product
+          LEFT JOIN LATERAL (
+                -- Pega a primeira data de validade do SB8 pro lote (nem sempre
+                -- existe — produto pode não controlar validade; nesse caso
+                -- fica NULL e a CSV vai gerar campo vazio).
+                SELECT b8_dtvalid FROM db_sb8
+                 WHERE b8_produto = c.product
+                   AND b8_lotectl = c.batch
+                   AND b8_dtvalid IS NOT NULL
+                 LIMIT 1
+          ) sb8 ON TRUE
+              WHERE s.branch_id = $1
+                AND c.applied_at IS NOT NULL
+                AND c.final_quantity > 0
+              ORDER BY c.applied_at, c.product, c.batch`,
+            [branchId]
+        );
+
+        // Pós-processa cada linha pra montar os campos computados (B7_DOC,
+        // B7_QTSEGUM, B7_DATA no formato Protheus, etc).
+        const pad = (n, w) => String(n).padStart(w, '0');
+        const yyyymmdd = d => {
+            if (!d) return '';
+            const dt = d instanceof Date ? d : new Date(d);
+            if (isNaN(dt.getTime())) return '';
+            return `${dt.getFullYear()}${pad(dt.getMonth() + 1, 2)}${pad(dt.getDate(), 2)}`;
+        };
+
+        const items = rows.map(r => {
+            const applied = r.applied_at ? new Date(r.applied_at) : null;
+            const ddmm = applied
+                ? `${pad(applied.getDate(), 2)}${pad(applied.getMonth() + 1, 2)}`
+                : '';
+            const un = (r.unidade || '').toUpperCase();
+            const qtd = Number(r.quantidade || 0);
+
+            // Converte pra TN: se já é TN, mantém; se é KG, divide por 1000;
+            // outras UMs (PC, FL, M2, UN, ML, LT) não têm equivalência em peso
+            // confiável — deixa vazio pro Protheus não interpretar errado.
+            let qtSegUm = '';
+            if (un === 'TN')       qtSegUm = qtd.toFixed(4);
+            else if (un === 'KG')  qtSegUm = (qtd / 1000).toFixed(4);
+
+            return {
+                B7_FILIAL:   r.b7_filial || '',
+                B7_COD:      r.b7_cod,
+                B7_LOCAL:    r.b7_local || '',
+                B7_TIPO:     r.b7_tipo  || '',
+                B7_DOC:      `INV${ddmm}`,
+                B7_QUANT:    qtd.toFixed(4),
+                B7_QTSEGUM:  qtSegUm,
+                B7_DATA:     yyyymmdd(applied),
+                B7_NUMLOTE:  '',
+                B7_DTVALID:  yyyymmdd(r.dtvalid),
+                B7_LOCALIZ:  'A01',
+                B7_NUMSERI:  '',
+                B7_TPESTR:   '',
+                B7_OK:       '',
+                B7_ESCOLHA:  '',
+                B7_CONTAGE:  '1',
+                B7_NUMDOC:   'INVENT',
+                B7_SERIE:    '',
+                B7_FORNECE:  '',
+                B7_LOJA:     '',
+                B7_ORIGEM:   '',
+                B7_CODUNI:   '',
+                B7_STATUS:   '',
+                B7_IDUNIT:   '',
+                B7_SDOC:     '',
+                B7_SLDTERC:  '',
+                D_E_L_E_T_:  '',
+                R_E_C_N_O_:  '',
+                R_E_C_D_E_L_: '',
+                B7_LOTECTL:  r.b7_lotectl || ''
+            };
+        });
+
+        return items;
     }
 };
 

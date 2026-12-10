@@ -86,5 +86,93 @@ module.exports = {
             console.error('[inventory.report.protheusCsv]', err);
             return res.status(500).json({ error: 'Erro interno.' });
         }
+    },
+
+    // ========================================================================
+    // Export SB7 \u2014 gera CSV no formato da tabela SB7 do Protheus,
+    // considerando s\u00F3 confer\u00EAncias APLICADAS de uma filial.
+    //
+    // Fluxo:
+    //   GET /api/inventory/report/sb7?branch_id=1       \u2192 JSON (preview)
+    //   GET /api/inventory/report/sb7.csv?branch_id=1   \u2192 download CSV
+    //
+    // O CSV segue o layout esperado pelo import do Protheus:
+    //   - Separador ;
+    //   - Encoding ANSI (Windows-1252) \u2014 Excel BR abre, Protheus importa
+    //   - Datas no formato AAAAMMDD
+    //   - Header com os nomes das colunas B7_*
+    // ========================================================================
+
+    async sb7(req, res) {
+        try {
+            const branchId = req.query.branch_id ? parseInt(req.query.branch_id, 10) : null;
+            if (!branchId) return res.status(400).json({ error: 'branch_id \u00E9 obrigat\u00F3rio.' });
+            const items = await ReportModel.sb7Export({ branchId });
+            return res.json({
+                generated_at: new Date().toISOString(),
+                branch_id:    branchId,
+                total:        items.length,
+                items
+            });
+        } catch (err) {
+            console.error('[inventory.report.sb7]', err);
+            return res.status(500).json({ error: 'Erro interno.', details: err.message });
+        }
+    },
+
+    async sb7Csv(req, res) {
+        try {
+            const branchId = req.query.branch_id ? parseInt(req.query.branch_id, 10) : null;
+            if (!branchId) return res.status(400).json({ error: 'branch_id \u00E9 obrigat\u00F3rio.' });
+
+            const items = await ReportModel.sb7Export({ branchId });
+
+            // Colunas na ordem exata esperada pelo import SB7 do Protheus
+            const cols = [
+                'B7_FILIAL','B7_COD','B7_LOCAL','B7_TIPO','B7_DOC',
+                'B7_QUANT','B7_QTSEGUM','B7_DATA','B7_NUMLOTE','B7_DTVALID',
+                'B7_LOCALIZ','B7_NUMSERI','B7_TPESTR','B7_OK','B7_ESCOLHA',
+                'B7_CONTAGE','B7_NUMDOC','B7_SERIE','B7_FORNECE','B7_LOJA',
+                'B7_ORIGEM','B7_CODUNI','B7_STATUS','B7_IDUNIT','B7_SDOC',
+                'B7_SLDTERC','D_E_L_E_T_','R_E_C_N_O_','R_E_C_D_E_L_','B7_LOTECTL'
+            ];
+
+            // Escapar valor pra CSV (separador ;)
+            const esc = v => {
+                if (v === null || v === undefined) return '';
+                const s = String(v);
+                return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+            };
+
+            const header = cols.join(';');
+            const body   = items.map(it => cols.map(c => esc(it[c])).join(';')).join('\n');
+            const csv    = header + '\n' + body + '\n';
+
+            // Tenta encode em Windows-1252 (ANSI) \u2014 formato que o Protheus
+            // importa. Se o iconv-lite n\u00E3o estiver dispon\u00EDvel por qualquer
+            // motivo, cai pra UTF-8 com BOM (ainda importa, s\u00F3 sem acentos
+            // corretos).
+            let payload;
+            let charset = 'windows-1252';
+            try {
+                const iconv = require('iconv-lite');
+                payload = iconv.encode(csv, 'win1252');
+            } catch {
+                payload = Buffer.from('\uFEFF' + csv, 'utf8');
+                charset = 'utf-8';
+            }
+
+            const dt = new Date();
+            const pad = (n, w) => String(n).padStart(w, '0');
+            const stamp = `${dt.getFullYear()}${pad(dt.getMonth()+1,2)}${pad(dt.getDate(),2)}`;
+            const fname = `SB7_${stamp}_filial${req.query.branch_id}.csv`;
+
+            res.setHeader('Content-Type', `text/csv; charset=${charset}`);
+            res.setHeader('Content-Disposition', `attachment; filename="${fname}"`);
+            return res.send(payload);
+        } catch (err) {
+            console.error('[inventory.report.sb7Csv]', err);
+            return res.status(500).json({ error: 'Erro interno.', details: err.message });
+        }
     }
 };

@@ -123,7 +123,9 @@ async function syncProducts() {
                    TRIM(B1.B1_DESC)    AS "B1_DESC",
                    TRIM(B1.B1_UM)      AS "B1_UM",
                    TRIM(B1.B1_LOCALIZ) AS "B1_LOCALIZ",
-                   TRIM(B1.B1_RASTRO)  AS "B1_RASTRO"
+                   TRIM(B1.B1_RASTRO)  AS "B1_RASTRO",
+                   TRIM(B1.B1_LOCPAD)  AS "B1_LOCPAD",
+                   TRIM(B1.B1_TIPO)    AS "B1_TIPO"
               FROM ${SB1_TABLE} B1
              WHERE B1.D_E_L_E_T_ = ' '
         `;
@@ -139,16 +141,22 @@ async function syncProducts() {
                     await client.query(
                         `INSERT INTO db_sb1
                             (cod_produto, desc_produto, un_produto,
-                             cntr_endereco, cntr_lote, synced_at)
-                         VALUES ($1, $2, $3, $4, $5, NOW())
+                             cntr_endereco, cntr_lote,
+                             local_padrao, tipo,
+                             synced_at)
+                         VALUES ($1, $2, $3, $4, $5, $6, $7, NOW())
                          ON CONFLICT (cod_produto)
                          DO UPDATE
                             SET desc_produto  = EXCLUDED.desc_produto,
                                 un_produto    = EXCLUDED.un_produto,
                                 cntr_endereco = EXCLUDED.cntr_endereco,
                                 cntr_lote     = EXCLUDED.cntr_lote,
+                                local_padrao  = EXCLUDED.local_padrao,
+                                tipo          = EXCLUDED.tipo,
                                 synced_at     = NOW()`,
-                        [r.B1_COD, r.B1_DESC, r.B1_UM, r.B1_LOCALIZ, r.B1_RASTRO]
+                        [r.B1_COD, r.B1_DESC, r.B1_UM,
+                         r.B1_LOCALIZ, r.B1_RASTRO,
+                         r.B1_LOCPAD, r.B1_TIPO]
                     );
                     rowsUpserted++;
                 }

@@ -58,3 +58,6 @@ scratch/
 temp/
 test_*.sql
 delete_me_*
+
+# Backups locais
+_backups/

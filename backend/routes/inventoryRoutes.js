@@ -31,10 +31,13 @@ router.get('/progress',                      progressCtrl.list);
 router.get('/progress/summary',              progressCtrl.summary);
 
 // ---- Contagens (sessões) ---------------------------------------------------
-router.get   ('/counts',                     countCtrl.list);
-router.get   ('/counts/street/:streetId/current', countCtrl.current);
-router.post  ('/counts',                     opOrAdmin, countCtrl.start);
-router.get   ('/counts/:id',                 countCtrl.getById);
+router.get   ('/counts',                               countCtrl.list);
+// Rota "não-invasiva": consulta o estado atual da contagem pra uma faixa
+// sem criar sessão no banco. Usada pelo frontend ao abrir a tela de Leitura,
+// implementa o fluxo de sessão lazy (só cria sessão no 1º item bipado).
+router.get   ('/counts/street/:streetId/current',      countCtrl.current);
+router.post  ('/counts',                               opOrAdmin, countCtrl.start);
+router.get   ('/counts/:id',                           countCtrl.getById);
 router.post  ('/counts/:id/finalize',        opOrAdmin, countCtrl.finalize);
 router.post  ('/counts/:id/discard',         opOrAdmin, countCtrl.discard);
 router.delete('/counts/:id',                 onlyAdmin, countCtrl.deleteFinalized);
@@ -59,5 +62,9 @@ router.get   ('/apply/history',                         applyCtrl.history);
 // ---- Relatório Protheus ----------------------------------------------------
 router.get   ('/report/protheus',                       reportCtrl.protheus);
 router.get   ('/report/protheus.csv',                   reportCtrl.protheusCsv);
+
+// ---- Export SB7 (só admin — é a importação pro Protheus) -------------------
+router.get   ('/report/sb7',                            onlyAdmin, reportCtrl.sb7);
+router.get   ('/report/sb7.csv',                        onlyAdmin, reportCtrl.sb7Csv);
 
 module.exports = router;

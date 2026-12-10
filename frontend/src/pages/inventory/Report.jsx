@@ -6,7 +6,7 @@
 // ============================================================================
 import { useEffect, useMemo, useState } from 'react';
 import {
-    FileBarChart, Download, RefreshCw, Filter,
+    FileBarChart, Download, RefreshCw, Filter, FileOutput,
     CheckCircle2, MinusCircle, PlusCircle, HelpCircle
 } from 'lucide-react';
 import { api, apiError } from '../../lib/api';
@@ -74,6 +74,40 @@ export function Report() {
         }
     }
 
+    // ------------------------------------------------------------------------
+    // Export SB7 — CSV no formato de importação do Protheus. Exige filial
+    // selecionada (o B7_FILIAL do Protheus é por filial). Se ninguém escolheu,
+    // alerta e não baixa. Só considera conferências APLICADAS.
+    // ------------------------------------------------------------------------
+    async function downloadSb7() {
+        if (!filters.branch_id) {
+            toast.warning('Selecione uma filial antes de gerar o SB7.');
+            return;
+        }
+        try {
+            const res = await api.get(
+                `/api/inventory/report/sb7.csv?branch_id=${filters.branch_id}`,
+                { responseType: 'blob' }
+            );
+            if (res.data.size === 0) {
+                toast.warning('Nenhuma conferência aplicada pra essa filial.');
+                return;
+            }
+            const url = URL.createObjectURL(res.data);
+            const a = document.createElement('a');
+            a.href = url;
+            const disp = res.headers['content-disposition'] || '';
+            const match = disp.match(/filename="?([^"]+)"?/);
+            a.download = match ? match[1] : 'SB7.csv';
+            document.body.appendChild(a); a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            toast.success('SB7 gerado. Importe no Protheus.');
+        } catch (err) {
+            toast.error(apiError(err).message || 'Falha ao gerar SB7.');
+        }
+    }
+
     const s = data.summary;
 
     return (
@@ -117,7 +151,7 @@ export function Report() {
                         <span className="text-sm font-semibold text-ink">Só divergentes</span>
                     </label>
                 </div>
-                <div className="mt-3 flex gap-2">
+                <div className="mt-3 flex gap-2 flex-wrap">
                     <Button variant="primary" size="md" icon={RefreshCw}
                             onClick={load} loading={loading}>
                         Aplicar filtros
@@ -125,6 +159,13 @@ export function Report() {
                     <Button variant="outline" size="md" icon={Download} onClick={downloadCsv}
                             disabled={!data.items.length}>
                         Baixar CSV
+                    </Button>
+                    <Button variant="outline" size="md" icon={FileOutput} onClick={downloadSb7}
+                            disabled={!filters.branch_id}
+                            title={filters.branch_id
+                                ? 'Gera CSV no layout da tabela SB7 pra importar no Protheus'
+                                : 'Selecione uma filial pra habilitar'}>
+                        Exportar SB7
                     </Button>
                 </div>
             </Card>

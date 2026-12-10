@@ -21,7 +21,7 @@ import { useSearchParams } from 'react-router-dom';
 import {
     Package, Clock, ScanBarcode, Save,
     ChevronDown, ChevronUp,
-    Flag, X, Tag, AlertCircle, CheckCircle, Trash2
+    Flag, X, Tag, AlertCircle, CheckCircle, Trash2, Info
 } from 'lucide-react';
 import { api, apiError } from '../../lib/api';
 import { Button, Card, Input, Select, useToast, Modal } from '../../components/ui';
@@ -158,11 +158,32 @@ export function Reading() {
         return false;
     }, [lookup, batch]);
 
+    // ── Sugestão do SB8 pra pré-preencher o campo quantidade ─────────────
+    // Regras:
+    //   - só sugere quando produto NÃO é ambíguo (1 produto só) + saldo > 0
+    //   - valor é devolvido NA UM REAL do produto (sem converter pra KG)
+    //   - operador pode editar antes de salvar
+    // O payload final manda `quantity_in_real_unit: true` pro backend não
+    // aplicar conversão.
+    const sb8Suggestion = useMemo(() => {
+        if (!lookup?.found) return null;
+        const s = lookup.sb8_summary;
+        if (!s || s.ambiguous_products) return null;
+        const saldo = Number(s.total_saldo);
+        if (!Number.isFinite(saldo) || saldo <= 0) return null;
+        return {
+            value: saldo,                    // valor cru pra pré-preencher
+            unit:  (s.unit || 'KG').toUpperCase(),
+            // Texto formatado pro badge (ex: "0,8720 TN")
+            display: `${saldo.toLocaleString('pt-BR', { maximumFractionDigits: 4 })} ${(s.unit || 'KG').toUpperCase()}`
+        };
+    }, [lookup]);
+
     // ── Pula o foco pro próximo campo assim que o lote resolve ───────────
     // Se precisa de produto manual → foca Produto. Senão → foca Quantidade
-    // direto (produto já veio do SB8 sozinho). Só pula uma vez por valor
-    // de lote (lastJumpedBatchRef), pra não interromper o operador toda
-    // hora que o lookup dispara de novo.
+    // direto (produto já veio do SB8 sozinho). Também pré-preenche a
+    // quantidade com o saldo SB8 quando há sugestão válida. Só executa
+    // uma vez por valor de lote (lastJumpedBatchRef).
     useEffect(() => {
         const trimmed = batch.trim();
         if (!trimmed || lookingUp || !lookup) return;
@@ -172,9 +193,16 @@ export function Reading() {
         if (needsProduct) {
             productInputRef.current?.focus();
         } else {
+            // Pré-preenche com o saldo do SB8 na UM real do produto.
+            // Usa vírgula pra decimal (padrão pt-BR). Operador pode sobrescrever.
+            if (sb8Suggestion) {
+                setQty(String(sb8Suggestion.value).replace('.', ','));
+            }
             qtyInputRef.current?.focus();
+            // Seleciona o texto pra operador conseguir sobrescrever só digitando
+            setTimeout(() => qtyInputRef.current?.select?.(), 0);
         }
-    }, [lookup, lookingUp, needsProduct, batch]);
+    }, [lookup, lookingUp, needsProduct, batch, sb8Suggestion]);
 
     // Escolha do kg no modal de sem-etiqueta
     async function submitWithoutLabel(kilos) {
@@ -198,15 +226,24 @@ export function Reading() {
     async function onSave(e) {
         e.preventDefault();
         if (!session) return toast.warning('Selecione uma faixa primeiro.');
-        const q = parseInt(qty, 10);
         if (!batch.trim()) return toast.warning('Informe o lote.');
-        if (!qty.trim() || isNaN(q) || q <= 0 || String(q) !== qty.trim()) {
-            return toast.warning('Informe a quantidade em um número inteiro (sem casas decimais).');
+        // Aceita vírgula e ponto como separador decimal (padrão pt-BR).
+        // A quantidade vai na UM real do produto, portanto decimal permitido.
+        const normalized = qty.trim().replace(',', '.');
+        const q = Number(normalized);
+        if (!normalized || !Number.isFinite(q) || q <= 0) {
+            return toast.warning('Informe uma quantidade válida (maior que zero).');
         }
         if (needsProduct && !productManual.trim()) {
             return toast.warning('Informe o produto pra este lote.');
         }
-        const payload = { batch: batch.trim(), quantity: q };
+        // quantity_in_real_unit:true → backend grava o valor na UM do produto,
+        // sem aplicar a conversão legada kgToStorage. Conversão só nos relatórios.
+        const payload = {
+            batch:   batch.trim(),
+            quantity: q,
+            quantity_in_real_unit: true
+        };
         if (needsProduct) payload.product = productManual.trim();
         await addItem(payload);
     }
@@ -421,16 +458,42 @@ export function Reading() {
 
                     <Input
                         ref={qtyInputRef}
-                        label="Quantidade"
+                        label={
+                            sb8Suggestion
+                                ? `Quantidade (${sb8Suggestion.unit})`
+                                : 'Quantidade'
+                        }
                         placeholder="Digite a quantidade contada"
-                        type="number"
-                        step="1"
-                        min="1"
-                        inputMode="numeric"
+                        type="text"
+                        inputMode="decimal"
+                        // Permite dígitos, uma vírgula e um ponto; o parse pro número
+                        // acontece no onSave (vírgula vira ponto).
                         value={qty}
-                        onChange={e => setQty(e.target.value.replace(/[^\d]/g, ''))}
+                        onChange={e => {
+                            const v = e.target.value.replace(/[^\d.,]/g, '');
+                            // garante no máximo um separador decimal
+                            const parts = v.split(/[.,]/);
+                            const cleaned = parts.length <= 1
+                                ? v
+                                : parts[0] + ',' + parts.slice(1).join('');
+                            setQty(cleaned);
+                        }}
                         disabled={!canOperate || saving}
                     />
+
+                    {/* Badge SB8 — só aparece quando há sugestão válida pra pré-preencher */}
+                    {sb8Suggestion && (
+                        <div className="-mt-3 pl-1 flex items-start gap-1.5 text-xs text-primary-700">
+                            <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" strokeWidth={2.25} />
+                            <span>
+                                <span className="font-semibold">SB8:</span>{' '}
+                                <span className="font-mono">{sb8Suggestion.display}</span>
+                                <span className="text-muted ml-1">
+                                    — pré-preenchido, altere se divergir do físico.
+                                </span>
+                            </span>
+                        </div>
+                    )}
                     <Button
                         type="submit"
                         variant="primary"
