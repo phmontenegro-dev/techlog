@@ -231,7 +231,7 @@ export function ConferenceDetail() {
 
     const summary = preview.summary || {};
     const allValid = preview.items.every(it => {
-        const key = `${`${it.batch}|${it.product}`}`;
+        const key = `${it.product}|${it.batch}`;
         const r = resolutions[key];
         if (!r) return false;
         if (r.exclude) return true;
@@ -299,12 +299,12 @@ export function ConferenceDetail() {
                     <tbody className="divide-y divide-border">
                         {preview.items.map(it => (
                             <ItemDesktopRow
-                                key={`${it.batch}|${it.product}`}
+                                key={`${it.product}|${it.batch}`}
                                 item={it}
-                                resolution={resolutions[`${it.batch}|${it.product}`]}
+                                resolution={resolutions[`${it.product}|${it.batch}`]}
                                 onChange={update => setResolutions(prev => ({
-                                    ...prev, [`${it.batch}|${it.product}`]: {
-                                        ...prev[`${it.batch}|${it.product}`], ...update
+                                    ...prev, [`${it.product}|${it.batch}`]: {
+                                        ...prev[`${it.product}|${it.batch}`], ...update
                                     }
                                 }))}
                             />
@@ -317,12 +317,12 @@ export function ConferenceDetail() {
             <div className="md:hidden space-y-3">
                 {preview.items.map(it => (
                     <ItemMobileCard
-                        key={`${it.batch}|${it.product}`}
+                        key={`${it.product}|${it.batch}`}
                         item={it}
-                        resolution={resolutions[`${it.batch}|${it.product}`]}
+                        resolution={resolutions[`${it.product}|${it.batch}`]}
                         onChange={update => setResolutions(prev => ({
-                            ...prev, [`${it.batch}|${it.product}`]: {
-                                ...prev[`${it.batch}|${it.product}`], ...update
+                            ...prev, [`${it.product}|${it.batch}`]: {
+                                ...prev[`${it.product}|${it.batch}`], ...update
                             }
                         }))}
                     />
