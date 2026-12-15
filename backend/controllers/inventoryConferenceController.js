@@ -4,6 +4,7 @@
 const db              = require('../config/database');
 const ConferenceModel = require('../models/inventoryConferenceModel');
 const StreetModel     = require('../models/streetModel');
+const pdfExport       = require('../services/conferencePdfExportService');
 
 const inventoryConferenceController = {
 
@@ -29,6 +30,40 @@ const inventoryConferenceController = {
             });
         } catch (err) {
             console.error('[inventory.conference.preview]', err);
+            return res.status(500).json({ error: 'Erro interno.', details: err.message });
+        }
+    },
+
+    /**
+     * GET /api/inventory/conference/street/:street_id/preview.pdf
+     *
+     * Gera a FOLHA DE CONFERÊNCIA em PDF — usada pelo conferente como material
+     * físico pra ir até o galpão, validar os pallets e anotar os valores
+     * finais à mão, pra depois alimentar no sistema.
+     *
+     * Só funciona pra conferências ainda não aplicadas: depois do apply a
+     * folha perde sentido (o objetivo é justamente apoiar a decisão).
+     */
+    async previewPdf(req, res) {
+        try {
+            const streetId = req.params.street_id;
+            const { buffer, filename } = await pdfExport.generatePreviewPdf(streetId);
+
+            res.setHeader('Content-Type', 'application/pdf');
+            res.setHeader('Content-Length', buffer.length);
+            // attachment força download (vs inline que abriria no browser).
+            // O Reading.jsx usa fetch+blob, então o nome aqui serve só como
+            // fallback — o frontend também renomeia no momento do download.
+            res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+            return res.end(buffer);
+        } catch (err) {
+            if (err.status) {
+                return res.status(err.status).json({
+                    error: err.message,
+                    code: err.code || undefined
+                });
+            }
+            console.error('[inventory.conference.previewPdf]', err);
             return res.status(500).json({ error: 'Erro interno.', details: err.message });
         }
     },

@@ -11,37 +11,29 @@ const ConferenceModel = {
     /**
      * Utilitário — carrega os itens da última sessão FINALIZED de cada round
      * (1, 2 e 3) para uma faixa. Se um round não tem finalized, vem [].
-     *
-     * Cada item traz `reading_order` — a posição sequencial (1, 2, 3...) em
-     * que o operador bipou o lote dentro daquela sessão de contagem.
      */
     async _loadCountsForStreet(streetId) {
-        // Buscamos a UM do produto via LATERAL join com db_sb8 — o snapshot
-        // de UM não é gravado na contagem (pra evitar duplicar dado que já
-        // existe no SB8), então lookamos agora. Um produto pode estar em
-        // vários locais/filiais mas a UM é sempre a mesma, LIMIT 1 basta.
+        // UM do produto puxada via subquery no SB8 (coluna `unit` alimentada
+        // no sync do Protheus). Produto que nunca foi espelhado no SB8 (ex:
+        // "sem etiqueta" cadastrados só no SB1) cai pro default 'KG'.
         const { rows } = await db.query(
             `SELECT c.id, c.count_number, c.user_id, c.finalized_at,
                     u.user_name,
                     i.product, i.batch, i.quantity,
                     i.sb8_saldo_snapshot,
                     i.from_sb8, i.without_label,
-                    sb8.unit,
-                    ROW_NUMBER() OVER (
-                        PARTITION BY c.id
-                        ORDER BY i.created_at, i.id
-                    ) AS reading_order
+                    COALESCE(
+                        (SELECT s.unit FROM db_sb8 s
+                          WHERE s.b8_produto = i.product AND s.unit IS NOT NULL
+                          LIMIT 1),
+                        'KG'
+                    ) AS unit
                FROM tdb_inventory_count c
                JOIN db_user u ON u.id = c.user_id
           LEFT JOIN tdb_inventory_count_item i ON i.count_id = c.id
-          LEFT JOIN LATERAL (
-                SELECT unit FROM db_sb8
-                 WHERE b8_produto = i.product AND unit IS NOT NULL
-                 LIMIT 1
-          ) sb8 ON TRUE
               WHERE c.street_id = $1
                 AND c.status    = 'finalized'
-              ORDER BY c.count_number, i.created_at, i.id`,
+              ORDER BY c.count_number, i.created_at`,
             [streetId]
         );
 
@@ -64,8 +56,7 @@ const ConferenceModel = {
                     sb8_saldo_snapshot: r.sb8_saldo_snapshot,
                     from_sb8: r.from_sb8,
                     without_label: r.without_label,
-                    unit: r.unit || null,   // ← NOVO: UM real do produto no SB8
-                    reading_order: Number(r.reading_order)
+                    unit: r.unit || 'KG'
                 });
             }
         }
@@ -149,18 +140,13 @@ const ConferenceModel = {
                 reason = 'Lote apareceu em C2 mas não em C1';
             }
 
-            // UM vem de qualquer contagem (mesma UM sempre — vem do SB8)
-            const unit = (i1 && i1.unit) || (i2 && i2.unit) || null;
-
             items.push({
                 product, batch,
                 c1_quantity: i1 ? i1.quantity : null,
                 c2_quantity: i2 ? i2.quantity : null,
-                c1_order: i1 ? i1.reading_order : null,
-                c2_order: i2 ? i2.reading_order : null,
                 sb8_saldo_snapshot: sb8_snapshot,
-                unit,                                   // ← NOVO
                 without_label: !!(anyItem.without_label),
+                unit: anyItem.unit || 'KG',
                 status,
                 suggested_final_quantity: suggested,
                 reason
@@ -254,15 +240,9 @@ const ConferenceModel = {
                     c.divergence_type, c.without_label, c.sb8_saldo_snapshot,
                     c.conferred_by, c.conferred_at,
                     c.applied_at, c.applied_by,
-                    u.user_name AS conferred_by_name,
-                    sb8.unit
+                    u.user_name AS conferred_by_name
                FROM tdb_inventory_conference c
                JOIN db_user u ON u.id = c.conferred_by
-          LEFT JOIN LATERAL (
-                SELECT unit FROM db_sb8
-                 WHERE b8_produto = c.product AND unit IS NOT NULL
-                 LIMIT 1
-          ) sb8 ON TRUE
               WHERE c.street_id = $1
               ORDER BY c.product, c.batch`,
             [streetId]

@@ -15,11 +15,12 @@ import {
     ScanBarcode, GitCompare, CheckCircle2, FileBarChart,
     UserCog, Building2, Rows3, Cog, Truck, Boxes,
     Factory, PackageCheck, ArrowLeftRight, PackageMinus,
-    LineChart, LayoutGrid, History, ListOrdered, Search
+    LineChart, LayoutGrid, History, PlayCircle, ListOrdered, Search
 } from 'lucide-react';
 import { SidebarLogo, CompactLogo } from './Logo';
 import { useAuth } from '../../contexts/AuthContext';
 import { useBranch } from '../../contexts/BranchContext';
+
 
 // ----------------------------------------------------------------------------
 // Menu — cada item declara quais roles podem vê-lo.
@@ -54,7 +55,8 @@ const NAV = [
           { label: 'Leitura',     to: '/inventario/leitura',     icon: ScanBarcode,   roles: ALL_ROLES },
           { label: 'Conferência', to: '/inventario/conferencia', icon: GitCompare,    roles: ALL_ADMIN },
           { label: 'Aplicar',     to: '/inventario/aplicar',     icon: CheckCircle2,  roles: ['Administrador'] },
-          { label: 'Relatório',   to: '/inventario/relatorio',   icon: FileBarChart,  roles: ALL_ADMIN }
+          { label: 'Relatório',   to: '/inventario/relatorio',   icon: FileBarChart,  roles: ALL_ADMIN },
+          { label: 'Gerenciar',   to: '/inventario/gerenciar',   icon: PlayCircle,   roles: ['Administrador'] }
       ]
     },
     { label: 'Gerencial',  to: '/gerencial', icon: BarChart3, roles: ALL_ADMIN,

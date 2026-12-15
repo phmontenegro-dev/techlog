@@ -347,15 +347,39 @@ const InventoryCountModel = {
             batch_id = null,
             without_label = false,
             label_type = 'bobina',   // 'bobina' | 'bolacha'
-            owner      = 'propria'   // 'propria' | 'terceiro' (só relevante em bobina)
+            owner      = 'propria',  // 'propria' | 'terceiro' (só relevante em bobina)
+            // Nova flag: quando true, a quantidade vem JÁ na UM real do produto
+            // (ex: 0.872 pra TN) e o backend grava direto, sem passar por
+            // kgToStorage. Usada pela Leitura com pré-preenchimento SB8.
+            // Comportamento default (false) mantém o fluxo antigo: operador
+            // digita em KG e backend converte — operações e sem-etiqueta
+            // continuam usando esse modo.
+            quantity_in_real_unit = false
         } = input;
 
-        // Validação da quantity DIGITADA (sempre inteira positiva em KG)
-        if (!isValidIntegerQuantity(clientQuantity)) {
-            throw this._domainError(400, 'quantity_required',
-                'quantity é obrigatório e deve ser um número inteiro maior que zero (em KG).');
+        // Validação da quantity DIGITADA:
+        //   - modo legado (KG): sempre inteiro positivo
+        //   - modo UM real: qualquer decimal positivo (TN tem casas decimais)
+        const quantityNum = Number(String(clientQuantity).replace(',', '.'));
+        if (quantity_in_real_unit) {
+            if (!Number.isFinite(quantityNum) || quantityNum <= 0) {
+                throw this._domainError(400, 'quantity_required',
+                    'quantity é obrigatório e deve ser um número maior que zero.');
+            }
+        } else {
+            if (!isValidIntegerQuantity(clientQuantity)) {
+                throw this._domainError(400, 'quantity_required',
+                    'quantity é obrigatório e deve ser um número inteiro maior que zero (em KG).');
+            }
         }
-        const quantityKg = Number(clientQuantity);
+
+        // Helper: grava o valor conforme o modo. Em modo UM real só arredonda
+        // pra 4 casas (precisão do NUMERIC(16,4)); em modo legado aplica a
+        // conversão KG → UM real via kgToStorage.
+        const store = (qty, unit) =>
+            quantity_in_real_unit
+                ? Math.round(quantityNum * 10000) / 10000
+                : kgToStorage(quantityNum, unit);
 
         // ---- Caso A: sem etiqueta ------------------------------------------
         if (without_label) {
@@ -368,7 +392,7 @@ const InventoryCountModel = {
 
             const batch = await generateWithoutLabelBatch(countId, { isThirdParty });
             const unit = await _lookupUnitByProduct(semEtiqProduct);
-            const storedQty = kgToStorage(quantityKg, unit);
+            const storedQty = store(quantityNum, unit);
             return this._insertItem(countId, {
                 product:            semEtiqProduct,
                 batch,
@@ -419,8 +443,8 @@ const InventoryCountModel = {
             const unit = relevantRows[0]?.unit || null;
             const sb8Snapshot = sb8SaldoAsIs(rawSaldo);
 
-            // Converte a contagem física (em KG) pra UM real do produto
-            const storedQty = kgToStorage(quantityKg, unit);
+            // Grava conforme o modo (UM real direto ou conversão KG→UM)
+            const storedQty = store(quantityNum, unit);
 
             return this._insertItem(countId, {
                 product:            productFromSb8,
@@ -443,7 +467,7 @@ const InventoryCountModel = {
         // Sem SB8 pro lote, tenta descobrir UM pelo próprio product em outros lotes.
         // Se também não achar, kgToStorage vai usar fator 1 (KG) — safe default.
         const unit = await _lookupUnitByProduct(product);
-        const storedQty = kgToStorage(quantityKg, unit);
+        const storedQty = store(quantityNum, unit);
 
         return this._insertItem(countId, {
             product,

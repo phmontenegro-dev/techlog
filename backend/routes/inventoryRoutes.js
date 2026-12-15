@@ -17,6 +17,8 @@ const progressCtrl = require('../controllers/inventoryProgressController');
 const confCtrl     = require('../controllers/inventoryConferenceController');
 const applyCtrl    = require('../controllers/inventoryApplyController');
 const reportCtrl   = require('../controllers/inventoryReportController');
+const cycleCtrl   = require('../controllers/inventoryCycleController');
+
 
 router.use(verifyToken);
 
@@ -50,8 +52,16 @@ router.delete('/counts/:id/items',           opOrAdmin, countCtrl.clearItems);
 
 // ---- Conferência (só Admin confirma) ---------------------------------------
 router.get   ('/conference/street/:street_id/preview',  confCtrl.preview);
+router.get   ('/conference/street/:street_id/preview.pdf', confCtrl.previewPdf);
 router.get   ('/conference/street/:street_id',          confCtrl.listForStreet);
 router.post  ('/conference/street/:street_id/confirm',  onlyAdmin, confCtrl.confirm);
+
+// ---- Ciclo de Inventário (Admin cria/cancela) ---------------------------
+router.get   ('/cycle',                             cycleCtrl.list);
+router.get   ('/cycle/:id',                         cycleCtrl.getById);
+router.post  ('/cycle',                  onlyAdmin, cycleCtrl.create);
+router.post  ('/cycle/:id/cancel',       onlyAdmin, cycleCtrl.cancel);
+
 
 // ---- APLICAR (só Admin) ----------------------------------------------------
 router.get   ('/apply/preview/street/:street_id',       applyCtrl.preview);

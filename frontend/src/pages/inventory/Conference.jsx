@@ -15,7 +15,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
     ClipboardCheck, ChevronRight, RefreshCw, AlertTriangle,
-    CheckCircle2, Clock, PackageX
+    CheckCircle2, Clock, PackageX, Rows3, ListChecks, Target, Download
 } from 'lucide-react';
 import { api, apiError } from '../../lib/api';
 import { Card, Button, Select, useToast } from '../../components/ui';
@@ -37,6 +37,7 @@ export function Conference() {
     const [branches, setBranches] = useState([]);
     const [branchId, setBranchId] = useState('');
     const [streets, setStreets]   = useState([]);
+    const [summary, setSummary]   = useState([]);
     const [loading, setLoading]   = useState(false);
     const [filter, setFilter]     = useState('relevant');  // relevant | all
 
@@ -50,8 +51,14 @@ export function Conference() {
         setLoading(true);
         try {
             const params = branchId ? { branch_id: branchId } : {};
-            const { data } = await api.get('/api/inventory/progress', { params });
-            setStreets(data.streets || []);
+            // Puxa a lista de faixas E o resumo agregado em paralelo —
+            // o summary alimenta os cards de andamento do topo.
+            const [listRes, sumRes] = await Promise.all([
+                api.get('/api/inventory/progress',         { params }),
+                api.get('/api/inventory/progress/summary', { params })
+            ]);
+            setStreets(listRes.data.streets  || []);
+            setSummary(sumRes.data.summary   || []);
         } catch (err) {
             toast.error(apiError(err).message);
         } finally {
@@ -65,8 +72,139 @@ export function Conference() {
         return streets.filter(s => RELEVANT_STATES.includes(s.state));
     }, [streets, filter]);
 
+    // Agrega os números do summary (vem 1 linha por filial) em um total
+    // consolidado — quando a filial selecionada está em "Todas", soma tudo;
+    // quando é 1 filial só, vira a única linha.
+    const totals = useMemo(() => {
+        const base = { total_streets: 0, with_c1: 0, with_c2: 0,
+                       pending_conference: 0, fully_applied: 0 };
+        for (const row of summary) {
+            base.total_streets      += Number(row.total_streets      || 0);
+            base.with_c1            += Number(row.with_c1            || 0);
+            base.with_c2            += Number(row.with_c2            || 0);
+            base.pending_conference += Number(row.pending_conference || 0);
+            base.fully_applied      += Number(row.fully_applied      || 0);
+        }
+        return base;
+    }, [summary]);
+
+    // Gera o CSV com o snapshot atual das faixas — mesma lista que está na
+    // tela, respeitando o filtro de filial (mas NÃO o "Mostrar: relevantes" —
+    // relatório gerencial precisa da base completa). Gerado no cliente a
+    // partir dos dados já carregados, sem round-trip novo.
+    function downloadCsv() {
+        if (streets.length === 0) {
+            return toast.warning('Nada pra exportar — sem faixas carregadas.');
+        }
+        const cols = [
+            'filial', 'faixa', 'status', 'c1_feita', 'c2_feita',
+            'sessoes_em_andamento', 'conferencia', 'aplicado',
+            'divergencias_pendentes', 'ultima_atividade'
+        ];
+        const esc = v => {
+            if (v === null || v === undefined) return '';
+            const s = String(v);
+            return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+        };
+        const fmtDate = iso => {
+            if (!iso) return '';
+            const d = new Date(iso);
+            return Number.isNaN(d.getTime())
+                ? iso
+                : d.toLocaleString('pt-BR', {
+                    day: '2-digit', month: '2-digit', year: 'numeric',
+                    hour: '2-digit', minute: '2-digit'
+                });
+        };
+        const stateLabel = {
+            ready_to_confer:   'Pronto pra conferir',
+            conferred:         'Conferência confirmada',
+            partially_applied: 'Parcialmente aplicada',
+            applied:           'Aplicada',
+            in_progress:       'Contagem em andamento',
+            not_started:       'Não iniciada'
+        };
+        const confLabel = {
+            none:     'Pendente',
+            pending:  'Pendente aplicação',
+            complete: 'Aplicada'
+        };
+        const applyLabel = {
+            none:     'Não',
+            partial:  'Parcial',
+            complete: 'Sim'
+        };
+        const rows = streets.map(s => [
+            s.branch_name,
+            s.street_name,
+            stateLabel[s.state] || s.state,
+            Number(s.count_1_done) > 0 ? 'Sim' : 'Não',
+            Number(s.count_2_done) > 0 ? 'Sim' : 'Não',
+            Number(s.in_progress_sessions) || 0,
+            confLabel[s.conference_state] || s.conference_state || '',
+            applyLabel[s.apply_state] || s.apply_state || '',
+            Number(s.divergent_rows) || 0,
+            fmtDate(s.last_activity_at)
+        ]);
+        const csv = [cols.join(';'), ...rows.map(r => r.map(esc).join(';'))].join('\n');
+        const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        const branchSlug = branchId && summary[0]?.branch_name
+            ? summary[0].branch_name.replace(/[^a-zA-Z0-9]/g, '_')
+            : 'todas';
+        a.download = `andamento_inventario_${branchSlug}_${new Date().toISOString().slice(0,10)}.csv`;
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        toast.success(`${rows.length} faixa${rows.length !== 1 ? 's' : ''} exportada${rows.length !== 1 ? 's' : ''}.`);
+    }
+
     return (
         <div className="max-w-5xl mx-auto space-y-5">
+            {/* Andamento do inventário — cards de controle gerencial.
+                Totais consolidados pela seleção de filial (ou somados em
+                "Todas"). Clicável só visualmente — não têm navegação. */}
+            <div>
+                <h2 className="text-sm font-bold text-ink uppercase tracking-wide mb-3">
+                    Andamento{branchId && summary[0] ? ` — ${summary[0].branch_name}` : ''}
+                </h2>
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                    <ProgressStat
+                        icon={Rows3}
+                        label="Total de faixas"
+                        value={totals.total_streets}
+                        hint="Base da filial"
+                        color="muted"
+                    />
+                    <ProgressStat
+                        icon={ClipboardCheck}
+                        label="Com 1ª contagem"
+                        value={totals.with_c1}
+                        hint={totals.total_streets > 0
+                            ? `${Math.round((totals.with_c1 / totals.total_streets) * 100)}% das faixas`
+                            : '—'}
+                        color="primary"
+                    />
+                    <ProgressStat
+                        icon={ListChecks}
+                        label="Com 2ª contagem"
+                        value={totals.with_c2}
+                        hint={totals.with_c1 > 0 && totals.with_c1 > totals.with_c2
+                            ? `Faltam ${totals.with_c1 - totals.with_c2} em C2`
+                            : (totals.with_c2 > 0 ? 'Todas prontas' : '—')}
+                        color="over"
+                    />
+                    <ProgressStat
+                        icon={Target}
+                        label="Aguardando conferência"
+                        value={totals.pending_conference}
+                        hint="C1 + C2 feitas, falta conferir"
+                        color="match"
+                    />
+                </div>
+            </div>
+
             {/* Filtros + refresh */}
             <div className="flex flex-col sm:flex-row gap-3 sm:items-end">
                 <div className="flex-1">
@@ -95,6 +233,11 @@ export function Conference() {
                         onClick={reload} loading={loading}>
                     Atualizar
                 </Button>
+                <Button variant="outline" size="md" icon={Download}
+                        onClick={downloadCsv}
+                        disabled={loading || streets.length === 0}>
+                    Exportar CSV
+                </Button>
             </div>
 
             {/* Lista */}
@@ -121,6 +264,36 @@ export function Conference() {
                 </div>
             )}
         </div>
+    );
+}
+
+function ProgressStat({ icon: Icon, label, value, hint, color }) {
+    const palette = {
+        primary: 'bg-primary-50 text-primary-700 border-primary-200',
+        match:   'bg-green-50 text-match border-green-200',
+        over:    'bg-orange-50 text-over border-orange-200',
+        muted:   'bg-slate-100 text-muted border-slate-200'
+    }[color] || 'bg-slate-100 text-muted border-slate-200';
+
+    return (
+        <Card padding="md">
+            <div className="flex items-start gap-3">
+                <div className={`w-10 h-10 rounded-lg flex items-center justify-center border shrink-0 ${palette}`}>
+                    <Icon className="w-5 h-5" strokeWidth={2.25} />
+                </div>
+                <div className="min-w-0 flex-1">
+                    <div className="text-[10px] font-bold uppercase tracking-wide text-muted">
+                        {label}
+                    </div>
+                    <div className="text-2xl font-extrabold text-ink tabular-nums leading-tight mt-0.5">
+                        {value}
+                    </div>
+                    <div className="text-[11px] text-muted mt-0.5 truncate">
+                        {hint}
+                    </div>
+                </div>
+            </div>
+        </Card>
     );
 }
 

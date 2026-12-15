@@ -19,6 +19,7 @@ import { Layout } from './components/layout/Layout';
 import { Login } from './pages/Login';
 import { SelectLocation } from './pages/SelectLocation';
 import { Placeholder } from './pages/Placeholder';
+import { ManageCycles }     from './pages/inventory/ManageCycles';
 
 import { InventoryLayout }   from './pages/inventory';
 import { Reading }           from './pages/inventory/Reading';
@@ -119,6 +120,8 @@ function AppRoutes() {
                         <RoleGate allow={ADMIN}><Apply /></RoleGate>} />
                     <Route path="relatorio" element={
                         <RoleGate allow={ADM_CONS}><Report /></RoleGate>} />
+                    <Route path="gerenciar" element={
+                        <RoleGate allow={ADMIN}><ManageCycles /></RoleGate>} />
                 </Route>
 
                 <Route path="/cadastros" element={
