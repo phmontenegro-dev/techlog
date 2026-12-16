@@ -168,7 +168,17 @@ const ReportModel = {
                     sb1.un_produto               AS unidade,
                     c.applied_at                 AS applied_at,
                     c.batch                      AS b7_lotectl,
-                    sb8.b8_dtvalid               AS dtvalid
+                    sb8.b8_dtvalid               AS dtvalid,
+                    -- "Lote novo" = o par (produto, lote) não existe na
+                    -- SB8 inteira (o inventário descobriu algo que não
+                    -- estava mapeado no Protheus). Usado abaixo pra:
+                    --   - forçar B7_DTVALID = 2050-01-01
+                    --   - usar B7_LOCAL = '89' quando o produto é tipo PA
+                    NOT EXISTS (
+                        SELECT 1 FROM db_sb8
+                         WHERE b8_produto = c.product
+                           AND b8_lotectl = c.batch
+                    )                            AS lote_novo
                FROM tdb_inventory_conference c
                JOIN db_street s ON s.id = c.street_id
                JOIN db_branch b ON b.id = s.branch_id
@@ -230,15 +240,28 @@ const ReportModel = {
             // a lógica caso seja preciso restaurar depois.
             void qtSegUm;
 
+            // Normaliza tipo do produto pra comparação case-insensitive
+            const tipoProd = (r.b7_tipo || '').toString().trim().toUpperCase();
+
+            // Regra 1: lote novo (não existe em SB8) → B7_DTVALID = 2050-01-01
+            // Regra 2: lote novo + tipo PA → B7_LOCAL = '89'; senão usa o
+            //          local_padrao do SB1 (comportamento default).
+            // Regra 3: B7_FILIAL = '01010' + protheus_code (ex: '04' → '0101004')
+            const b7Local   = (r.lote_novo && tipoProd === 'PA')
+                                ? '89'
+                                : (r.b7_local || '');
+            const b7DtValid = r.lote_novo ? '20500101' : yyyymmdd(r.dtvalid);
+            const b7Filial  = r.b7_filial ? `01010${r.b7_filial}` : '';
+
             return {
-                B7_FILIAL:   r.b7_filial || '',
+                B7_FILIAL:   b7Filial,
                 B7_COD:      r.b7_cod,
-                B7_LOCAL:    r.b7_local || '',
+                B7_LOCAL:    b7Local,
                 B7_DOC:      `INV${ddmm}`,
                 B7_QUANT:    fmtBr(qtd),
                 B7_DATA:     yyyymmdd(applied),
                 B7_LOTECTL:  r.b7_lotectl || '',
-                B7_DTVALID:  yyyymmdd(r.dtvalid),
+                B7_DTVALID:  b7DtValid,
                 B7_LOCALIZ:  'A01',
                 B7_NUMSERI:  '',
                 B7_CONTAGE:  '1'
