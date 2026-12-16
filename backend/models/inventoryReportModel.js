@@ -211,9 +211,15 @@ const ReportModel = {
             // Converte pra TN: se já é TN, mantém; se é KG, divide por 1000;
             // outras UMs (PC, FL, M2, UN, ML, LT) não têm equivalência em peso
             // confiável — deixa vazio pro Protheus não interpretar errado.
+            //
+            // Formato numérico: VÍRGULA como separador decimal (padrão brasileiro
+            // esperado pela importação no Protheus). Ponto quebrava a conversão
+            // no destino, então converte aqui antes de emitir.
+            const fmtBr = n => n.toFixed(4).replace('.', ',');
+
             let qtSegUm = '';
-            if (un === 'TN')       qtSegUm = qtd.toFixed(4);
-            else if (un === 'KG')  qtSegUm = (qtd / 1000).toFixed(4);
+            if (un === 'TN')       qtSegUm = fmtBr(qtd);
+            else if (un === 'KG')  qtSegUm = fmtBr(qtd / 1000);
 
             return {
                 B7_FILIAL:   r.b7_filial || '',
@@ -221,7 +227,7 @@ const ReportModel = {
                 B7_LOCAL:    r.b7_local || '',
                 B7_TIPO:     r.b7_tipo  || '',
                 B7_DOC:      `INV${ddmm}`,
-                B7_QUANT:    qtd.toFixed(4),
+                B7_QUANT:    fmtBr(qtd),
                 B7_QTSEGUM:  qtSegUm,
                 B7_DATA:     yyyymmdd(applied),
                 B7_NUMLOTE:  '',

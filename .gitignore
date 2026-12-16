@@ -61,3 +61,6 @@ delete_me_*
 
 # Backups locais
 _backups/
+
+backend/sql/data_import_sb1_server.sql
+backend/sql/*_server.sql
