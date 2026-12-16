@@ -6,7 +6,7 @@
 // ============================================================================
 import { useEffect, useMemo, useState } from 'react';
 import {
-    FileBarChart, Download, RefreshCw, Filter, FileOutput,
+    FileBarChart, Download, RefreshCw, Filter, FileOutput, FileText,
     CheckCircle2, MinusCircle, PlusCircle, HelpCircle
 } from 'lucide-react';
 import { api, apiError } from '../../lib/api';
@@ -108,6 +108,40 @@ export function Report() {
         }
     }
 
+    // ------------------------------------------------------------------------
+    // Export SB7 — TXT pipe-delimited. Mesmas regras do CSV (vírgula decimal,
+    // filial com prefixo, lotes novos com DTVALID e LOCAL especiais), só muda
+    // o layout de saída pra "|v1|v2|...|vn|", sem cabeçalho.
+    // ------------------------------------------------------------------------
+    async function downloadSb7Txt() {
+        if (!filters.branch_id) {
+            toast.warning('Selecione uma filial antes de gerar o SB7.');
+            return;
+        }
+        try {
+            const res = await api.get(
+                `/api/inventory/report/sb7.txt?branch_id=${filters.branch_id}`,
+                { responseType: 'blob' }
+            );
+            if (res.data.size === 0) {
+                toast.warning('Nenhuma conferência aplicada pra essa filial.');
+                return;
+            }
+            const url = URL.createObjectURL(res.data);
+            const a = document.createElement('a');
+            a.href = url;
+            const disp = res.headers['content-disposition'] || '';
+            const match = disp.match(/filename="?([^"]+)"?/);
+            a.download = match ? match[1] : 'SB7.txt';
+            document.body.appendChild(a); a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            toast.success('SB7 TXT gerado.');
+        } catch (err) {
+            toast.error(apiError(err).message || 'Falha ao gerar SB7 TXT.');
+        }
+    }
+
     const s = data.summary;
 
     return (
@@ -166,6 +200,13 @@ export function Report() {
                                 ? 'Gera CSV no layout da tabela SB7 pra importar no Protheus'
                                 : 'Selecione uma filial pra habilitar'}>
                         Exportar SB7
+                    </Button>
+                    <Button variant="outline" size="md" icon={FileText} onClick={downloadSb7Txt}
+                            disabled={!filters.branch_id}
+                            title={filters.branch_id
+                                ? 'Gera TXT pipe-delimited (|) no mesmo layout do SB7'
+                                : 'Selecione uma filial pra habilitar'}>
+                        Exportar B7 - TXT
                     </Button>
                 </div>
             </Card>

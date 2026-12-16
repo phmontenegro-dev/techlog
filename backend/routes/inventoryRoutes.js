@@ -76,5 +76,6 @@ router.get   ('/report/protheus.csv',                   reportCtrl.protheusCsv);
 // ---- Export SB7 (só admin — é a importação pro Protheus) -------------------
 router.get   ('/report/sb7',                            onlyAdmin, reportCtrl.sb7);
 router.get   ('/report/sb7.csv',                        onlyAdmin, reportCtrl.sb7Csv);
+router.get   ('/report/sb7.txt',                        onlyAdmin, reportCtrl.sb7Txt);
 
 module.exports = router;

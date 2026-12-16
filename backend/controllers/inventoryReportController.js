@@ -173,5 +173,66 @@ module.exports = {
             console.error('[inventory.report.sb7Csv]', err);
             return res.status(500).json({ error: 'Erro interno.', details: err.message });
         }
+    },
+
+    // ------------------------------------------------------------------------
+    // GET /api/inventory/report/sb7.txt
+    //
+    // Mesma lógica do sb7Csv, mas formato TXT pipe-delimited:
+    //   |valor|valor|valor|...|
+    // Começa e termina com pipe, sem linha de cabeçalho, uma linha por item.
+    // Encoding Windows-1252 (padrão Protheus) — se iconv-lite não estiver
+    // disponível, cai pra UTF-8 com BOM.
+    //
+    // Se algum valor contiver pipe, substitui por espaço pra não quebrar o
+    // layout (evento raro — lotes/produtos não têm pipe).
+    // ------------------------------------------------------------------------
+    async sb7Txt(req, res) {
+        try {
+            const branchId = req.query.branch_id ? parseInt(req.query.branch_id, 10) : null;
+            if (!branchId) return res.status(400).json({ error: 'branch_id é obrigatório.' });
+
+            const items = await ReportModel.sb7Export({ branchId });
+
+            const cols = [
+                'B7_FILIAL','B7_COD','B7_LOCAL','B7_DOC','B7_QUANT',
+                'B7_DATA','B7_LOTECTL','B7_DTVALID','B7_LOCALIZ','B7_NUMSERI',
+                'B7_CONTAGE'
+            ];
+
+            // Troca pipe por espaço só por segurança (caso algum campo venha com |).
+            const san = v => {
+                if (v === null || v === undefined) return '';
+                return String(v).replace(/\|/g, ' ');
+            };
+
+            // Formato por linha: |v1|v2|...|vn| (pipe no começo e no fim).
+            const body = items
+                .map(it => '|' + cols.map(c => san(it[c])).join('|') + '|')
+                .join('\n');
+            const txt = body + '\n';
+
+            let payload;
+            let charset = 'windows-1252';
+            try {
+                const iconv = require('iconv-lite');
+                payload = iconv.encode(txt, 'win1252');
+            } catch {
+                payload = Buffer.from('﻿' + txt, 'utf8');
+                charset = 'utf-8';
+            }
+
+            const dt = new Date();
+            const pad = (n, w) => String(n).padStart(w, '0');
+            const stamp = `${dt.getFullYear()}${pad(dt.getMonth()+1,2)}${pad(dt.getDate(),2)}`;
+            const fname = `SB7_${stamp}_filial${req.query.branch_id}.txt`;
+
+            res.setHeader('Content-Type', `text/plain; charset=${charset}`);
+            res.setHeader('Content-Disposition', `attachment; filename="${fname}"`);
+            return res.send(payload);
+        } catch (err) {
+            console.error('[inventory.report.sb7Txt]', err);
+            return res.status(500).json({ error: 'Erro interno.', details: err.message });
+        }
     }
 };
