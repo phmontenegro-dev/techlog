@@ -128,13 +128,12 @@ module.exports = {
             const items = await ReportModel.sb7Export({ branchId });
 
             // Colunas na ordem exata esperada pelo import SB7 do Protheus
+            // (modelo enxuto fornecido pela operação — 11 colunas).
+            // B7_LOTECTL no meio, B7_CONTAGE no fim.
             const cols = [
-                'B7_FILIAL','B7_COD','B7_LOCAL','B7_TIPO','B7_DOC',
-                'B7_QUANT','B7_QTSEGUM','B7_DATA','B7_NUMLOTE','B7_DTVALID',
-                'B7_LOCALIZ','B7_NUMSERI','B7_TPESTR','B7_OK','B7_ESCOLHA',
-                'B7_CONTAGE','B7_NUMDOC','B7_SERIE','B7_FORNECE','B7_LOJA',
-                'B7_ORIGEM','B7_CODUNI','B7_STATUS','B7_IDUNIT','B7_SDOC',
-                'B7_SLDTERC','D_E_L_E_T_','R_E_C_N_O_','R_E_C_D_E_L_','B7_LOTECTL'
+                'B7_FILIAL','B7_COD','B7_LOCAL','B7_DOC','B7_QUANT',
+                'B7_DATA','B7_LOTECTL','B7_DTVALID','B7_LOCALIZ','B7_NUMSERI',
+                'B7_CONTAGE'
             ];
 
             // Escapar valor pra CSV (separador ;)

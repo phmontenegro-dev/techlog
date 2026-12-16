@@ -221,37 +221,27 @@ const ReportModel = {
             if (un === 'TN')       qtSegUm = fmtBr(qtd);
             else if (un === 'KG')  qtSegUm = fmtBr(qtd / 1000);
 
+            // Modelo enxuto (11 colunas) definido pela operação em 16/12/2026.
+            // Colunas descartadas intencionalmente: B7_TIPO, B7_QTSEGUM,
+            // B7_NUMLOTE, B7_TPESTR, B7_OK, B7_ESCOLHA, B7_NUMDOC, B7_SERIE,
+            // B7_FORNECE, B7_LOJA, B7_ORIGEM, B7_CODUNI, B7_STATUS, B7_IDUNIT,
+            // B7_SDOC, B7_SLDTERC, D_E_L_E_T_, R_E_C_N_O_, R_E_C_D_E_L_.
+            // qtSegUm continua calculado acima mas não é mais emitido — deixo
+            // a lógica caso seja preciso restaurar depois.
+            void qtSegUm;
+
             return {
                 B7_FILIAL:   r.b7_filial || '',
                 B7_COD:      r.b7_cod,
                 B7_LOCAL:    r.b7_local || '',
-                B7_TIPO:     r.b7_tipo  || '',
                 B7_DOC:      `INV${ddmm}`,
                 B7_QUANT:    fmtBr(qtd),
-                B7_QTSEGUM:  qtSegUm,
                 B7_DATA:     yyyymmdd(applied),
-                B7_NUMLOTE:  '',
+                B7_LOTECTL:  r.b7_lotectl || '',
                 B7_DTVALID:  yyyymmdd(r.dtvalid),
                 B7_LOCALIZ:  'A01',
                 B7_NUMSERI:  '',
-                B7_TPESTR:   '',
-                B7_OK:       '',
-                B7_ESCOLHA:  '',
-                B7_CONTAGE:  '1',
-                B7_NUMDOC:   'INVENT',
-                B7_SERIE:    '',
-                B7_FORNECE:  '',
-                B7_LOJA:     '',
-                B7_ORIGEM:   '',
-                B7_CODUNI:   '',
-                B7_STATUS:   '',
-                B7_IDUNIT:   '',
-                B7_SDOC:     '',
-                B7_SLDTERC:  '',
-                D_E_L_E_T_:  '',
-                R_E_C_N_O_:  '',
-                R_E_C_D_E_L_: '',
-                B7_LOTECTL:  r.b7_lotectl || ''
+                B7_CONTAGE:  '1'
             };
         });
 
