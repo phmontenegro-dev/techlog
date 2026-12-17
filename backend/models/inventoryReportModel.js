@@ -253,11 +253,17 @@ const ReportModel = {
             const b7DtValid = r.lote_novo ? '20500101' : yyyymmdd(r.dtvalid);
             const b7Filial  = r.b7_filial ? `01010${r.b7_filial}` : '';
 
+            // B7_DOC: concatena o código REDUZIDO da filial (protheus_code,
+            // ex: "04") com "INV" e a data DDMM. Fica, por exemplo: "04INV1612".
+            // Usa o protheus_code puro (r.b7_filial), SEM o prefixo "01010" que
+            // só entra no B7_FILIAL.
+            const codFilialReduzido = r.b7_filial || '';
+
             return {
                 B7_FILIAL:   b7Filial,
                 B7_COD:      r.b7_cod,
                 B7_LOCAL:    b7Local,
-                B7_DOC:      `INV${ddmm}`,
+                B7_DOC:      `${codFilialReduzido}INV${ddmm}`,
                 B7_QUANT:    fmtBr(qtd),
                 B7_DATA:     yyyymmdd(applied),
                 B7_LOTECTL:  r.b7_lotectl || '',
