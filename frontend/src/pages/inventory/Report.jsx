@@ -6,7 +6,7 @@
 // ============================================================================
 import { useEffect, useMemo, useState } from 'react';
 import {
-    FileBarChart, Download, RefreshCw, Filter, FileOutput, FileText,
+    FileBarChart, Download, RefreshCw, Filter, FileOutput, FileText, Flag,
     CheckCircle2, MinusCircle, PlusCircle, HelpCircle
 } from 'lucide-react';
 import { api, apiError } from '../../lib/api';
@@ -142,6 +142,37 @@ export function Report() {
         }
     }
 
+    // ------------------------------------------------------------------------
+    // Relatório de Lotes Sem Etiqueta — CSV com filial, faixa, posição e lote
+    // sem etiqueta (de sessões finalizadas). Filtra por filial se selecionada;
+    // sem filial traz de todas.
+    // ------------------------------------------------------------------------
+    async function downloadSemEtiquetas() {
+        try {
+            const params = filters.branch_id ? `?branch_id=${filters.branch_id}` : '';
+            const res = await api.get(
+                `/api/inventory/report/sem-etiquetas.csv${params}`,
+                { responseType: 'blob' }
+            );
+            if (res.data.size === 0) {
+                toast.warning('Nenhum lote sem etiqueta encontrado.');
+                return;
+            }
+            const url = URL.createObjectURL(res.data);
+            const a = document.createElement('a');
+            a.href = url;
+            const disp = res.headers['content-disposition'] || '';
+            const match = disp.match(/filename="?([^"]+)"?/);
+            a.download = match ? match[1] : 'sem_etiquetas.csv';
+            document.body.appendChild(a); a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            toast.success('Relatório de lotes sem etiqueta gerado.');
+        } catch (err) {
+            toast.error(apiError(err).message || 'Falha ao gerar relatório.');
+        }
+    }
+
     const s = data.summary;
 
     return (
@@ -207,6 +238,10 @@ export function Report() {
                                 ? 'Gera TXT pipe-delimited (|) no mesmo layout do SB7'
                                 : 'Selecione uma filial pra habilitar'}>
                         Exportar B7 - TXT
+                    </Button>
+                    <Button variant="outline" size="md" icon={Flag} onClick={downloadSemEtiquetas}
+                            title="Lista todos os lotes bipados como sem etiqueta (filtra pela filial selecionada, ou traz de todas)">
+                        Sem Etiquetas
                     </Button>
                 </div>
             </Card>

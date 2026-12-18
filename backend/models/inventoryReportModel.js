@@ -159,44 +159,111 @@ const ReportModel = {
     async sb7Export({ branchId }) {
         if (!branchId) throw new Error('branchId é obrigatório pro export SB7.');
 
+        // Query faz UNION em 2 blocos:
+        //
+        //  LIDOS      → conferências aplicadas da filial (final_quantity > 0)
+        //               Sai no SB7 com B7_QUANT = final_quantity conferida.
+        //
+        //  NÃO LIDOS  → lotes do SB8 dessa filial (por protheus_code) com
+        //               saldo > 0 que NÃO foram conferidos no ciclo atual.
+        //               Sai no SB7 com B7_QUANT = 0 pra Protheus dar baixa.
+        //               Garante que o inventário "sobrepõe" o estoque: se o
+        //               físico não tem, SB8 vai pra zero.
+        //
+        // Campos específicos dos NÃO LIDOS:
+        //   - B7_LOCAL  : b8_local (local do Protheus onde o lote estava)
+        //   - B7_DTVALID: b8_dtvalid direto do SB8
+        //   - applied_at: MAX(applied_at) das conferências da filial, ou NOW()
+        //                 se nenhuma foi aplicada. Isso garante que o B7_DOC
+        //                 (código filial + INV + DDMM) e o B7_DATA caem na
+        //                 mesma data do inventário.
+        //   - b7_tipo   : vazio (não usamos pra não-lidos — SB7 enxuto não
+        //                 emite essa coluna de qualquer jeito)
+        //   - lote_novo : false (vem do SB8, então por definição não é novo)
         const { rows } = await db.query(
-            `SELECT b.protheus_code              AS b7_filial,
-                    c.product                    AS b7_cod,
-                    sb1.local_padrao             AS b7_local,
-                    sb1.tipo                     AS b7_tipo,
-                    c.final_quantity             AS quantidade,
-                    sb1.un_produto               AS unidade,
-                    c.applied_at                 AS applied_at,
-                    c.batch                      AS b7_lotectl,
-                    sb8.b8_dtvalid               AS dtvalid,
-                    -- "Lote novo" = o par (produto, lote) não existe na
-                    -- SB8 inteira (o inventário descobriu algo que não
-                    -- estava mapeado no Protheus). Usado abaixo pra:
-                    --   - forçar B7_DTVALID = 2050-01-01
-                    --   - usar B7_LOCAL = '89' quando o produto é tipo PA
-                    NOT EXISTS (
-                        SELECT 1 FROM db_sb8
-                         WHERE b8_produto = c.product
-                           AND b8_lotectl = c.batch
-                    )                            AS lote_novo
-               FROM tdb_inventory_conference c
-               JOIN db_street s ON s.id = c.street_id
-               JOIN db_branch b ON b.id = s.branch_id
-          LEFT JOIN db_sb1 sb1 ON sb1.cod_produto = c.product
-          LEFT JOIN LATERAL (
-                -- Pega a primeira data de validade do SB8 pro lote (nem sempre
-                -- existe — produto pode não controlar validade; nesse caso
-                -- fica NULL e a CSV vai gerar campo vazio).
-                SELECT b8_dtvalid FROM db_sb8
-                 WHERE b8_produto = c.product
-                   AND b8_lotectl = c.batch
-                   AND b8_dtvalid IS NOT NULL
-                 LIMIT 1
-          ) sb8 ON TRUE
-              WHERE s.branch_id = $1
-                AND c.applied_at IS NOT NULL
-                AND c.final_quantity > 0
-              ORDER BY c.applied_at, c.product, c.batch`,
+            `WITH branch_info AS (
+                SELECT id AS branch_id, protheus_code
+                  FROM db_branch
+                 WHERE id = $1
+             ),
+             -- Data de referência do inventário (apply mais recente da filial).
+             -- Se nenhuma conferência foi aplicada ainda, usa NOW() como
+             -- fallback — isso permite gerar o relatório mesmo antes do apply
+             -- formal (útil pra validação).
+             ref_date AS (
+                SELECT COALESCE(
+                    (SELECT MAX(c.applied_at)
+                       FROM tdb_inventory_conference c
+                       JOIN db_street s ON s.id = c.street_id
+                      WHERE s.branch_id = $1 AND c.applied_at IS NOT NULL),
+                    NOW()
+                ) AS d
+             ),
+             lidos AS (
+                SELECT b.protheus_code              AS b7_filial,
+                       c.product                    AS b7_cod,
+                       sb1.local_padrao             AS b7_local,
+                       sb1.tipo                     AS b7_tipo,
+                       c.final_quantity             AS quantidade,
+                       sb1.un_produto               AS unidade,
+                       c.applied_at                 AS applied_at,
+                       c.batch                      AS b7_lotectl,
+                       sb8.b8_dtvalid               AS dtvalid,
+                       NOT EXISTS (
+                           SELECT 1 FROM db_sb8
+                            WHERE b8_produto = c.product
+                              AND b8_lotectl = c.batch
+                       )                            AS lote_novo,
+                       FALSE                        AS nao_lido
+                  FROM tdb_inventory_conference c
+                  JOIN db_street s ON s.id = c.street_id
+                  JOIN db_branch b ON b.id = s.branch_id
+             LEFT JOIN db_sb1 sb1 ON sb1.cod_produto = c.product
+             LEFT JOIN LATERAL (
+                       SELECT b8_dtvalid FROM db_sb8
+                        WHERE b8_produto = c.product
+                          AND b8_lotectl = c.batch
+                          AND b8_dtvalid IS NOT NULL
+                        LIMIT 1
+                  ) sb8 ON TRUE
+                 WHERE s.branch_id = $1
+                   AND c.applied_at IS NOT NULL
+                   AND c.final_quantity > 0
+             ),
+             nao_lidos AS (
+                SELECT bi.protheus_code             AS b7_filial,
+                       sb8.b8_produto               AS b7_cod,
+                       sb8.b8_local                 AS b7_local,
+                       NULL::TEXT                   AS b7_tipo,
+                       0::NUMERIC                   AS quantidade,
+                       sb8.unit                     AS unidade,
+                       rd.d                         AS applied_at,
+                       sb8.b8_lotectl               AS b7_lotectl,
+                       sb8.b8_dtvalid               AS dtvalid,
+                       FALSE                        AS lote_novo,
+                       TRUE                         AS nao_lido
+                  FROM db_sb8 sb8
+                  -- b8_filial no Protheus vem como '01010' + protheus_code
+                  -- (ex: filial 01 → b8_filial '0101001'). O protheus_code
+                  -- do db_branch é só o sufixo ('01', '04'). Monta o prefixo
+                  -- pra bater no JOIN.
+                  JOIN branch_info bi ON sb8.b8_filial = '01010' || bi.protheus_code
+                 CROSS JOIN ref_date rd
+                 WHERE sb8.b8_saldo > 0
+                   AND NOT EXISTS (
+                       SELECT 1
+                         FROM tdb_inventory_conference c
+                         JOIN db_street s ON s.id = c.street_id
+                        WHERE c.product    = sb8.b8_produto
+                          AND c.batch      = sb8.b8_lotectl
+                          AND c.applied_at IS NOT NULL
+                          AND s.branch_id  = $1
+                   )
+             )
+             SELECT * FROM lidos
+             UNION ALL
+             SELECT * FROM nao_lidos
+             ORDER BY nao_lido, b7_cod, b7_lotectl`,
             [branchId]
         );
 
@@ -275,6 +342,67 @@ const ReportModel = {
         });
 
         return items;
+    },
+
+    // ========================================================================
+    // Relatório de lotes SEM ETIQUETA
+    //
+    // Lista todos os lotes com `without_label = true` lidos na filial, com
+    // filial, faixa, posição da bobina (ex: o "24" em SE-C09MATRIZ-24) e o
+    // código gerado do lote. Só considera sessões finalizadas (C1/C2) pra
+    // não trazer bipagens de contagens que ainda estão em curso.
+    //
+    // A "posição da bobina" é extraída do código do próprio lote via regex,
+    // já que ele é determinístico: SE-<faixa><filial>-<n>  ou  SE-T-...-<n>
+    // pra terceiros. Linhas em que o número não é extraível ficam como null.
+    // ========================================================================
+    async semEtiquetasExport({ branchId = null } = {}) {
+        const conds  = [];
+        const params = [];
+        if (branchId) { params.push(branchId); conds.push(`s.branch_id = $${params.length}`); }
+        const where = conds.length ? `AND ${conds.join(' AND ')}` : '';
+
+        // "Posição da bobina" = ordem FÍSICA de bipagem dentro da contagem.
+        // Ex: operador bipou 5 bobinas na C1 da faixa A01; se a 5ª não tinha
+        // etiqueta, a posição é 5 (mesmo que o código gerado seja -1, porque
+        // o -1 é um contador de "sem etiquetas" geradas, não a posição física).
+        //
+        // Calculado via ROW_NUMBER sobre TODOS os itens da contagem, porque
+        // bobinas COM etiqueta também contam na sequência física — depois
+        // filtramos só os sem etiqueta pro relatório.
+        const { rows } = await db.query(
+            `WITH items_ordenados AS (
+                SELECT i.*,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY i.count_id
+                           ORDER BY i.created_at, i.id
+                       ) AS posicao_fisica
+                  FROM tdb_inventory_count_item i
+             )
+             SELECT b.branch_code                        AS filial_codigo,
+                    b.branch_name                        AS filial,
+                    b.protheus_code                      AS filial_protheus,
+                    s.street_name                        AS faixa,
+                    c.count_number                       AS contagem,
+                    i.batch                              AS lote,
+                    i.product                            AS produto,
+                    i.quantity                           AS quantidade,
+                    i.posicao_fisica                     AS posicao,
+                    CASE WHEN i.batch LIKE 'SE-T-%' THEN true ELSE false END
+                                                         AS terceiro,
+                    i.created_at                         AS bipado_em
+               FROM items_ordenados i
+               JOIN tdb_inventory_count c ON c.id = i.count_id
+               JOIN db_street s           ON s.id = c.street_id
+               JOIN db_branch b           ON b.id = s.branch_id
+              WHERE i.without_label = true
+                AND c.status        = 'finalized'
+                ${where}
+              ORDER BY b.branch_name, s.street_name, c.count_number,
+                       i.posicao_fisica, i.created_at`,
+            params
+        );
+        return rows;
     }
 };
 

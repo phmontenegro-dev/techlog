@@ -234,5 +234,88 @@ module.exports = {
             console.error('[inventory.report.sb7Txt]', err);
             return res.status(500).json({ error: 'Erro interno.', details: err.message });
         }
+    },
+
+    // ------------------------------------------------------------------------
+    // GET /api/inventory/report/sem-etiquetas.csv
+    //
+    // CSV com todos os lotes SEM ETIQUETA bipados (de sessões finalizadas),
+    // opcionalmente filtrados por filial. Encoding Windows-1252 (padrão
+    // Protheus); fallback UTF-8 com BOM.
+    //
+    // Colunas:
+    //   Filial;Faixa;Contagem;Posição;Lote;Terceiro;Produto;Quantidade;Bipado em
+    // ------------------------------------------------------------------------
+    async semEtiquetasCsv(req, res) {
+        try {
+            const branchId = req.query.branch_id ? parseInt(req.query.branch_id, 10) : null;
+            const rows = await ReportModel.semEtiquetasExport({ branchId });
+
+            const cols = [
+                'Filial','Faixa','Contagem','Posição','Lote',
+                'Terceiro','Produto','Quantidade','Bipado em'
+            ];
+
+            // Escapar valor pra CSV (separador ;)
+            const esc = v => {
+                if (v === null || v === undefined) return '';
+                const s = String(v);
+                return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+            };
+
+            // Formata timestamp pra dd/mm/aaaa hh:mm (padrão BR, legível)
+            const fmtDt = iso => {
+                if (!iso) return '';
+                const d = new Date(iso);
+                if (isNaN(d.getTime())) return '';
+                const pad = (n) => String(n).padStart(2, '0');
+                return `${pad(d.getDate())}/${pad(d.getMonth()+1)}/${d.getFullYear()} ` +
+                       `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+            };
+
+            // Formata quantidade com vírgula decimal pt-BR
+            const fmtQ = n => {
+                const x = Number(n);
+                if (!Number.isFinite(x)) return '';
+                return x.toFixed(4).replace('.', ',');
+            };
+
+            const header = cols.join(';');
+            const body   = rows.map(r => [
+                r.filial,
+                r.faixa,
+                `C${r.contagem}`,
+                r.posicao || '',
+                r.lote,
+                r.terceiro ? 'Sim' : 'Não',
+                r.produto,
+                fmtQ(r.quantidade),
+                fmtDt(r.bipado_em)
+            ].map(esc).join(';')).join('\n');
+            const csv = header + '\n' + body + '\n';
+
+            let payload;
+            let charset = 'windows-1252';
+            try {
+                const iconv = require('iconv-lite');
+                payload = iconv.encode(csv, 'win1252');
+            } catch {
+                payload = Buffer.from('\uFEFF' + csv, 'utf8');
+                charset = 'utf-8';
+            }
+
+            const dt = new Date();
+            const pad = (n, w) => String(n).padStart(w, '0');
+            const stamp = `${dt.getFullYear()}${pad(dt.getMonth()+1,2)}${pad(dt.getDate(),2)}`;
+            const suffix = branchId ? `_filial${branchId}` : '_todas';
+            const fname = `sem_etiquetas_${stamp}${suffix}.csv`;
+
+            res.setHeader('Content-Type', `text/csv; charset=${charset}`);
+            res.setHeader('Content-Disposition', `attachment; filename="${fname}"`);
+            return res.send(payload);
+        } catch (err) {
+            console.error('[inventory.report.semEtiquetasCsv]', err);
+            return res.status(500).json({ error: 'Erro interno.', details: err.message });
+        }
     }
 };

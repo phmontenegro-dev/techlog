@@ -77,5 +77,6 @@ router.get   ('/report/protheus.csv',                   reportCtrl.protheusCsv);
 router.get   ('/report/sb7',                            onlyAdmin, reportCtrl.sb7);
 router.get   ('/report/sb7.csv',                        onlyAdmin, reportCtrl.sb7Csv);
 router.get   ('/report/sb7.txt',                        onlyAdmin, reportCtrl.sb7Txt);
+router.get   ('/report/sem-etiquetas.csv',              onlyAdmin, reportCtrl.semEtiquetasCsv);
 
 module.exports = router;
