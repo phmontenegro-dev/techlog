@@ -18,7 +18,11 @@ function toCsv(rows) {
     const cols = [
         'filial', 'filial_protheus', 'branch_name', 'faixa',
         'produto', 'lote', 'um',
-        'ordem_c1', 'ordem_c2', 'ordem_c3',
+        // Por rodada: ordem física, quantidade bipada e user responsável.
+        // "contagem_N" fica NULL se o lote não foi bipado naquela rodada.
+        'ordem_c1', 'contagem_1', 'user_contagem_1',
+        'ordem_c2', 'contagem_2', 'user_contagem_2',
+        'ordem_c3', 'contagem_3', 'user_contagem_3',
         'saldo_sb8', 'saldo_techlog', 'diferenca',
         'divergence_type', 'without_label',
         'conferido_por', 'conferred_at',
@@ -34,9 +38,24 @@ function toCsv(rows) {
                `${p(dt.getHours())}:${p(dt.getMinutes())}:${p(dt.getSeconds())}`;
     };
     const dateCols = new Set(['conferred_at', 'applied_at']);
+    // Colunas numéricas: convertem ponto decimal pra vírgula (padrão pt-BR).
+    // O Excel pt-BR lia "1.2860" como 12860 por achar que o ponto era
+    // separador de milhar — mesmo problema que tinha no SB7.
+    const numCols = new Set([
+        'saldo_sb8', 'saldo_techlog', 'diferenca',
+        'contagem_1', 'contagem_2', 'contagem_3'
+    ]);
+    const fmtBr = v => {
+        const n = Number(v);
+        if (!Number.isFinite(n)) return '';
+        // Preserva as casas decimais originais (não força 4 como no SB7),
+        // porque aqui a precisão vem do cálculo do backend.
+        return String(v).replace('.', ',');
+    };
     const esc = (v, col) => {
         if (v === null || v === undefined) return '';
         if (dateCols.has(col)) return fmtDate(v);
+        if (numCols.has(col))  return fmtBr(v);
         const s = String(v);
         return /[";\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
     };

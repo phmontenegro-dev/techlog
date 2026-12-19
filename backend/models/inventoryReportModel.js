@@ -63,7 +63,17 @@ const ReportModel = {
                     -- lote não foi bipado em determinada rodada, vem NULL.
                     o1.reading_order    AS ordem_c1,
                     o2.reading_order    AS ordem_c2,
-                    o3.reading_order    AS ordem_c3
+                    o3.reading_order    AS ordem_c3,
+                    -- Quantidades somadas e usuário por rodada: vêm do SUM
+                    -- dos itens bipados pra esse (produto, lote) na sessão
+                    -- FINALIZED daquela count_number. Usuário é o que iniciou
+                    -- a sessão (ic.user_id). NULL = não foi bipado na rodada.
+                    q1.qtd              AS contagem_1,
+                    q1.user_name        AS user_contagem_1,
+                    q2.qtd              AS contagem_2,
+                    q2.user_name        AS user_contagem_2,
+                    q3.qtd              AS contagem_3,
+                    q3.user_name        AS user_contagem_3
                FROM tdb_inventory_conference c
                JOIN db_street s ON s.id = c.street_id
                JOIN db_branch b ON b.id = s.branch_id
@@ -101,6 +111,47 @@ const ReportModel = {
                    AND ic.count_number = 3
                    AND ic.status = 'finalized'
           ) o3 ON o3.product = c.product AND o3.batch = c.batch
+          LEFT JOIN LATERAL (
+                -- SUM pra tolerar bipagem dupla do mesmo lote na mesma sessão.
+                -- user_name vem do operador que abriu a sessão de contagem
+                -- (ic.user_id). MAX é só pra satisfazer o agregado sem GROUP BY
+                -- — como só há 1 sessão finalized por rodada/faixa, o resultado
+                -- é o único user_name presente.
+                SELECT SUM(i.quantity)   AS qtd,
+                       MAX(u.user_name)  AS user_name
+                  FROM tdb_inventory_count ic
+                  JOIN tdb_inventory_count_item i ON i.count_id = ic.id
+             LEFT JOIN db_user u ON u.id = ic.user_id
+                 WHERE ic.street_id   = c.street_id
+                   AND ic.count_number = 1
+                   AND ic.status       = 'finalized'
+                   AND i.product       = c.product
+                   AND i.batch         = c.batch
+          ) q1 ON TRUE
+          LEFT JOIN LATERAL (
+                SELECT SUM(i.quantity)   AS qtd,
+                       MAX(u.user_name)  AS user_name
+                  FROM tdb_inventory_count ic
+                  JOIN tdb_inventory_count_item i ON i.count_id = ic.id
+             LEFT JOIN db_user u ON u.id = ic.user_id
+                 WHERE ic.street_id   = c.street_id
+                   AND ic.count_number = 2
+                   AND ic.status       = 'finalized'
+                   AND i.product       = c.product
+                   AND i.batch         = c.batch
+          ) q2 ON TRUE
+          LEFT JOIN LATERAL (
+                SELECT SUM(i.quantity)   AS qtd,
+                       MAX(u.user_name)  AS user_name
+                  FROM tdb_inventory_count ic
+                  JOIN tdb_inventory_count_item i ON i.count_id = ic.id
+             LEFT JOIN db_user u ON u.id = ic.user_id
+                 WHERE ic.street_id   = c.street_id
+                   AND ic.count_number = 3
+                   AND ic.status       = 'finalized'
+                   AND i.product       = c.product
+                   AND i.batch         = c.batch
+          ) q3 ON TRUE
                ${where}
               ORDER BY b.branch_code, s.street_name, c.product, c.batch`,
             params
@@ -149,7 +200,12 @@ const ReportModel = {
      *   B7_DATA     ← applied_at formatado AAAAMMDD
      *   B7_DTVALID  ← db_sb8.b8_dtvalid (quando existe) no formato AAAAMMDD
      *   B7_LOTECTL  ← batch
-     *   B7_LOCALIZ  = "A01"    (constante)
+     *   B7_LOCALIZ  = se o produto controla endereço na filial
+     *                  (COALESCE(sbz.bz_localiz, sb1.cntr_endereco) = 'S'):
+     *                     → endereço vindo da SBF (bf_localiz) por
+     *                       (filial, produto, lote), ou 'A01' como fallback
+     *                       se o lote não está na SBF.
+     *                  Senão (não controla endereço): fica vazio.
      *   B7_CONTAGE  = "1"      (constante)
      *   B7_NUMDOC   = "INVENT" (constante)
      *
@@ -214,11 +270,24 @@ const ReportModel = {
                             WHERE b8_produto = c.product
                               AND b8_lotectl = c.batch
                        )                            AS lote_novo,
+                       -- Controle de endereço efetivo: SBZ sobrepõe SB1.
+                       -- Se o produto tem cadastro na SBZ dessa filial,
+                       -- usa BZ_LOCALIZ; senão, cai no B1_LOCALIZ do mestre.
+                       COALESCE(sbz.bz_localiz, sb1.cntr_endereco)
+                                                    AS controla_endereco,
+                       -- Endereço físico vindo da SBF pelo (filial, produto, lote).
+                       -- Se o lote está em vários endereços, pega o primeiro.
+                       -- NULL = lote não tem endereço cadastrado na SBF → cai no
+                       -- fallback 'A01' lá no map, quando controla endereço.
+                       sbf.bf_localiz               AS b7_localiz_sbf,
                        FALSE                        AS nao_lido
                   FROM tdb_inventory_conference c
                   JOIN db_street s ON s.id = c.street_id
                   JOIN db_branch b ON b.id = s.branch_id
              LEFT JOIN db_sb1 sb1 ON sb1.cod_produto = c.product
+             LEFT JOIN db_sbz sbz
+                       ON sbz.bz_cod    = c.product
+                      AND sbz.bz_filial = '01010' || b.protheus_code
              LEFT JOIN LATERAL (
                        SELECT b8_dtvalid FROM db_sb8
                         WHERE b8_produto = c.product
@@ -226,6 +295,15 @@ const ReportModel = {
                           AND b8_dtvalid IS NOT NULL
                         LIMIT 1
                   ) sb8 ON TRUE
+             LEFT JOIN LATERAL (
+                       SELECT bf_localiz FROM db_sbf
+                        WHERE bf_filial  = '01010' || b.protheus_code
+                          AND bf_produto = c.product
+                          AND bf_lotectl = c.batch
+                          AND bf_localiz IS NOT NULL
+                          AND TRIM(bf_localiz) <> ''
+                        LIMIT 1
+                  ) sbf ON TRUE
                  WHERE s.branch_id = $1
                    AND c.applied_at IS NOT NULL
                    AND c.final_quantity > 0
@@ -241,6 +319,12 @@ const ReportModel = {
                        sb8.b8_lotectl               AS b7_lotectl,
                        sb8.b8_dtvalid               AS dtvalid,
                        FALSE                        AS lote_novo,
+                       -- Mesma regra dos LIDOS: SBZ sobrepõe SB1.
+                       -- Pros não lidos, b8_filial já vem com o prefixo
+                       -- completo (ex: '0101001'), então bate direto em sbz.
+                       COALESCE(sbz_nl.bz_localiz, sb1_nl.cntr_endereco)
+                                                    AS controla_endereco,
+                       sbf_nl.bf_localiz            AS b7_localiz_sbf,
                        TRUE                         AS nao_lido
                   FROM db_sb8 sb8
                   -- b8_filial no Protheus vem como '01010' + protheus_code
@@ -248,6 +332,19 @@ const ReportModel = {
                   -- do db_branch é só o sufixo ('01', '04'). Monta o prefixo
                   -- pra bater no JOIN.
                   JOIN branch_info bi ON sb8.b8_filial = '01010' || bi.protheus_code
+             LEFT JOIN db_sb1 sb1_nl ON sb1_nl.cod_produto = sb8.b8_produto
+             LEFT JOIN db_sbz sbz_nl
+                       ON sbz_nl.bz_cod    = sb8.b8_produto
+                      AND sbz_nl.bz_filial = sb8.b8_filial
+             LEFT JOIN LATERAL (
+                       SELECT bf_localiz FROM db_sbf
+                        WHERE bf_filial  = sb8.b8_filial
+                          AND bf_produto = sb8.b8_produto
+                          AND bf_lotectl = sb8.b8_lotectl
+                          AND bf_localiz IS NOT NULL
+                          AND TRIM(bf_localiz) <> ''
+                        LIMIT 1
+                  ) sbf_nl ON TRUE
                  CROSS JOIN ref_date rd
                  WHERE sb8.b8_saldo > 0
                    AND NOT EXISTS (
@@ -314,11 +411,24 @@ const ReportModel = {
             // Regra 2: lote novo + tipo PA → B7_LOCAL = '89'; senão usa o
             //          local_padrao do SB1 (comportamento default).
             // Regra 3: B7_FILIAL = '01010' + protheus_code (ex: '04' → '0101004')
+            // Regra 4: B7_LOCALIZ depende se o produto controla endereço na
+            //          filial. COALESCE(sbz.bz_localiz, sb1.cntr_endereco) já veio
+            //          resolvido na query.
+            // Regra 5: Se controla endereço → tenta usar o endereço real da SBF
+            //          (bf_localiz por filial+produto+lote); se não achar, cai
+            //          em 'A01' como fallback. Se NÃO controla, fica vazio.
             const b7Local   = (r.lote_novo && tipoProd === 'PA')
                                 ? '89'
                                 : (r.b7_local || '');
             const b7DtValid = r.lote_novo ? '20500101' : yyyymmdd(r.dtvalid);
             const b7Filial  = r.b7_filial ? `01010${r.b7_filial}` : '';
+            const controlaEndereco = (r.controla_endereco || '').toString()
+                                                              .trim()
+                                                              .toUpperCase() === 'S';
+            const enderecoSbf = (r.b7_localiz_sbf || '').toString().trim();
+            const b7Localiz   = controlaEndereco
+                                    ? (enderecoSbf || 'A01')
+                                    : '';
 
             // B7_DOC: concatena o código REDUZIDO da filial (protheus_code,
             // ex: "04") com "INV" e a data DDMM. Fica, por exemplo: "04INV1612".
@@ -335,7 +445,7 @@ const ReportModel = {
                 B7_DATA:     yyyymmdd(applied),
                 B7_LOTECTL:  r.b7_lotectl || '',
                 B7_DTVALID:  b7DtValid,
-                B7_LOCALIZ:  'A01',
+                B7_LOCALIZ:  b7Localiz,
                 B7_NUMSERI:  '',
                 B7_CONTAGE:  '1'
             };
