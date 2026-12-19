@@ -307,6 +307,9 @@ const ReportModel = {
                  WHERE s.branch_id = $1
                    AND c.applied_at IS NOT NULL
                    AND c.final_quantity > 0
+                   -- Exceção filial 05: lotes que começam com '000' são
+                   -- descartados do SB7 (regra operacional pedida em 19/12/2026).
+                   AND NOT (b.protheus_code = '05' AND c.batch LIKE '000%')
              ),
              nao_lidos AS (
                 SELECT bi.protheus_code             AS b7_filial,
@@ -356,6 +359,9 @@ const ReportModel = {
                           AND c.applied_at IS NOT NULL
                           AND s.branch_id  = $1
                    )
+                   -- Mesma exceção dos LIDOS: filial 05 não recebe lotes
+                   -- que começam com '000' no SB7.
+                   AND NOT (sb8.b8_filial = '0101005' AND sb8.b8_lotectl LIKE '000%')
              )
              SELECT * FROM lidos
              UNION ALL
