@@ -191,7 +191,9 @@ const ReportModel = {
      * Regras de preenchimento (confirmadas com o usuário):
      *   B7_FILIAL   ← branch.protheus_code
      *   B7_COD      ← tdb_inventory_conference.product
-     *   B7_LOCAL    ← db_sb1.local_padrao (B1_LOCPAD)
+     *   B7_LOCAL    ← db_sb8.b8_local do lote na filial atual (se existe);
+     *                   senão db_sb1.local_padrao (B1_LOCPAD) como fallback;
+     *                   exceção: lote novo + tipo PA → '89'.
      *   B7_TIPO     ← db_sb1.tipo         (B1_TIPO)
      *   B7_DOC      ← "INV" + DDMM da data de aplicação (ex: INV0912)
      *   B7_QUANT    ← final_quantity (na UM real do produto)
@@ -258,7 +260,13 @@ const ReportModel = {
              lidos AS (
                 SELECT b.protheus_code              AS b7_filial,
                        c.product                    AS b7_cod,
-                       sb1.local_padrao             AS b7_local,
+                       -- B7_LOCAL: prioriza o armazém real do SB8 na mesma
+                       -- filial (onde o lote realmente está hoje); se não
+                       -- achar, cai no local_padrao do SB1 como fallback.
+                       -- Múltiplos armazéns pro mesmo lote: pega o de maior
+                       -- saldo (ORDER BY b8_saldo DESC).
+                       COALESCE(sb8_loc.b8_local, sb1.local_padrao)
+                                                    AS b7_local,
                        sb1.tipo                     AS b7_tipo,
                        c.final_quantity             AS quantidade,
                        sb1.un_produto               AS unidade,
@@ -295,6 +303,18 @@ const ReportModel = {
                           AND b8_dtvalid IS NOT NULL
                         LIMIT 1
                   ) sb8 ON TRUE
+             LEFT JOIN LATERAL (
+                       -- Armazém real do lote NA FILIAL atual.
+                       -- Filtro b8_saldo > 0 pra ignorar linhas zeradas que
+                       -- ainda não foram expurgadas pelo Protheus.
+                       SELECT b8_local FROM db_sb8
+                        WHERE b8_filial  = '01010' || b.protheus_code
+                          AND b8_produto = c.product
+                          AND b8_lotectl = c.batch
+                          AND b8_saldo   > 0
+                        ORDER BY b8_saldo DESC
+                        LIMIT 1
+                  ) sb8_loc ON TRUE
              LEFT JOIN LATERAL (
                        SELECT bf_localiz FROM db_sbf
                         WHERE bf_filial  = '01010' || b.protheus_code
